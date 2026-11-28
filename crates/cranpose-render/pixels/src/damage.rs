@@ -206,7 +206,7 @@ fn same_text(old: TextRef<'_>, new: TextRef<'_>) -> bool {
         && (Arc::ptr_eq(&old.text_style, &new.text_style) || *old.text_style == *new.text_style)
         && old.color == new.color
         && old.layer_paint == new.layer_paint
-        && f32::eq(&old.scale, &new.scale)
+        && old.scale.to_bits() == new.scale.to_bits()
         && old.clip == new.clip
 }
 
@@ -220,7 +220,7 @@ fn same_text_spec(old: TextRef<'_>, new: &TextSpec<'_>) -> bool {
         && (Arc::ptr_eq(&old.text_style, new.text_style) || *old.text_style == **new.text_style)
         && old.color == new.color
         && old.layer_paint == new.layer_paint
-        && f32::eq(&old.scale, &new.scale)
+        && old.scale.to_bits() == new.scale.to_bits()
         && old.clip == new.clip
 }
 
