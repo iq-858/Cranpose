@@ -10,11 +10,11 @@ use super::{
     Target, TextRaster, blit_image_between_pixels, clip_rect_to_bounds, on_pixel_grid,
     snap_delta_for_anchor,
 };
-use crate::{pixel::Pixel, scene::TextDraw};
+use crate::{pixel::Pixel, scene_item::TextRef};
 
 pub(super) fn draw_text<P: Pixel>(
     target: &mut Target<'_, P>,
-    draw: &TextDraw,
+    draw: TextRef<'_>,
     diagnostics: &RenderDiagnostics,
     text: &TextRaster,
 ) {
@@ -52,13 +52,13 @@ pub(super) fn draw_text<P: Pixel>(
 #[inline(never)]
 fn draw_text_image<P: Pixel>(
     target: &mut Target<'_, P>,
-    draw: &TextDraw,
+    draw: TextRef<'_>,
     (raster_rect, part): (Rect, Rect),
     diagnostics: &RenderDiagnostics,
     text: &TextRaster,
 ) {
     if let Some((pixels, rect)) = rasterize_text_part(draw, raster_rect, part, text) {
-        blit_rasterized_text(target, rect, draw.clip, pixels, diagnostics);
+        blit_rasterized_text(target, rect, draw.clip(), pixels, diagnostics);
     }
 }
 
@@ -68,12 +68,12 @@ fn draw_text_image<P: Pixel>(
 /// its own, as a gradient or a shadow does, goes through
 /// [`rasterize_text_part`] instead.
 fn paint_text_over_target<P: Pixel>(
-    draw: &TextDraw,
+    draw: TextRef<'_>,
     (raster_rect, reach): (Rect, Rect),
     target: &mut Target<'_, P>,
     text: &TextRaster,
 ) -> bool {
-    let Some(bounds) = clip_rect_to_bounds(reach, draw.clip, target) else {
+    let Some(bounds) = clip_rect_to_bounds(reach, draw.clip(), target) else {
         return true;
     };
     let first = (bounds.min_y - target.top) as usize * target.width as usize
@@ -102,23 +102,23 @@ fn paint_text_over_target<P: Pixel>(
     )
 }
 
-fn raster_request(draw: &TextDraw, part: Rect, raster_rect: Rect) -> TextRasterRequest<'_> {
+fn raster_request(draw: TextRef<'_>, part: Rect, raster_rect: Rect) -> TextRasterRequest<'_> {
     TextRasterRequest::new(
-        &draw.layout,
-        &*draw.text,
+        draw.layout(),
+        &**draw.text(),
         part,
-        &draw.text_style,
-        draw.color,
-        draw.scale,
+        draw.text_style(),
+        draw.color(),
+        draw.scale(),
     )
     .with_origin(Point::new(raster_rect.x, raster_rect.y))
-    .with_ink(draw.ink)
-    .with_layer_paint(&draw.layer_paint)
+    .with_ink(draw.ink())
+    .with_layer_paint(draw.layer_paint())
 }
 
 /// `draw` rasterized into an image of its own, straight alpha, and the
 /// rect that image covers.
-pub(crate) fn rasterize_text(draw: &TextDraw, text: &TextRaster) -> Option<(TextPixels, Rect)> {
+pub(crate) fn rasterize_text(draw: TextRef<'_>, text: &TextRaster) -> Option<(TextPixels, Rect)> {
     let raster_rect = text_raster_rect(draw)?;
     rasterize_text_part(draw, raster_rect, draw.glyph_reach(raster_rect), text)
 }
@@ -126,7 +126,7 @@ pub(crate) fn rasterize_text(draw: &TextDraw, text: &TextRaster) -> Option<(Text
 /// `part` of `draw`, whose text covers `raster_rect`, rasterized into an
 /// image of its own, straight alpha, and the rect that image covers.
 pub(super) fn rasterize_text_part(
-    draw: &TextDraw,
+    draw: TextRef<'_>,
     raster_rect: Rect,
     part: Rect,
     text: &TextRaster,
@@ -147,24 +147,24 @@ pub(super) fn rasterize_text_part(
 
 /// Whether `draw` keeps its glyphs on whole pixels, where the glyph cache
 /// serves them.
-pub(super) fn is_static_text(draw: &TextDraw) -> bool {
-    draw.text_style
+pub(super) fn is_static_text(draw: TextRef<'_>) -> bool {
+    draw.text_style()
         .paragraph_style
         .text_motion
         .unwrap_or(TextMotion::Static)
         == TextMotion::Static
 }
 
-pub(super) fn text_raster_rect(draw: &TextDraw) -> Option<Rect> {
-    if draw.scale.max(0.0) == 0.0 {
+pub(super) fn text_raster_rect(draw: TextRef<'_>) -> Option<Rect> {
+    if draw.scale().max(0.0) == 0.0 {
         return None;
     }
     if !is_static_text(draw) {
-        return Some(draw.rect);
+        return Some(draw.rect());
     }
-    let snap_delta = draw.snap_anchor.map_or_default(snap_delta_for_anchor);
+    let snap_delta = draw.snap_anchor().map_or_default(snap_delta_for_anchor);
     Some(on_pixel_grid(
-        draw.rect.translate(snap_delta.x, snap_delta.y),
+        draw.rect().translate(snap_delta.x, snap_delta.y),
     ))
 }
 

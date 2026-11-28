@@ -3,7 +3,6 @@ use std::{ops::Range, sync::Arc};
 use cranpose_core::{NodeId, RecordRef};
 pub use cranpose_render_common::graph_scene::{HitRegion, Scene};
 use cranpose_render_common::{
-    glyph_reach::{InkSpread, glyph_part},
     graph::ProjectiveTransform,
     layer_paint::LayerPaint,
     layer_shadow::ShadowRRect,
@@ -20,8 +19,8 @@ use crate::{
     draw::RenderItem,
     frame::Frames,
     pipeline::LightSource,
-    rewrite::Rewrite,
-    scene_item::{ItemRef, SceneItem},
+    rewrite::{Rewrite, TextPlacement},
+    scene_item::{ItemRef, SceneItem, TextRef},
     shift::Shift,
 };
 
@@ -156,8 +155,6 @@ pub(crate) struct TextDraw {
     pub rect: Rect,
     pub snap_anchor: Option<Point>,
     pub text: Arc<cranpose_ui::text::RenderString>,
-    // The lines and glyphs, from `rect`'s top left corner.
-    pub layout: cranpose_text::TextLayout,
     // Whether the glyphs paint or only their shadows.
     pub ink: cranpose_render_common::text_raster::GlyphInk,
     // The color of glyphs whose style names none, before `layer_paint`.
@@ -167,9 +164,40 @@ pub(crate) struct TextDraw {
     // the pipeline.
     pub layer_paint: LayerPaint,
     pub text_style: Arc<TextStyle>,
-    pub font_size: f32,
     pub scale: f32,
     pub clip: Option<Rect>,
+}
+
+// Borrowed inputs to `RasterScene::push_text`: compared against the slot's
+// old draw before cloning any `Arc` or `TextLayout`, and written in place on
+// a rewrite without moving a whole `TextDraw`.
+pub(crate) struct TextSpec<'a> {
+    pub rect: Rect,
+    pub snap_anchor: Option<Point>,
+    pub text: &'a Arc<cranpose_ui::text::RenderString>,
+    pub layout: &'a cranpose_text::TextLayout,
+    pub ink: cranpose_render_common::text_raster::GlyphInk,
+    pub color: Color,
+    pub layer_paint: &'a LayerPaint,
+    pub text_style: &'a Arc<TextStyle>,
+    pub scale: f32,
+    pub clip: Option<Rect>,
+}
+
+impl TextSpec<'_> {
+    pub(crate) fn to_draw(&self) -> TextDraw {
+        TextDraw {
+            rect: self.rect,
+            snap_anchor: self.snap_anchor,
+            text: Arc::clone(self.text),
+            ink: self.ink,
+            color: self.color,
+            layer_paint: self.layer_paint.clone(),
+            text_style: Arc::clone(self.text_style),
+            scale: self.scale,
+            clip: self.clip,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -203,11 +231,24 @@ impl TextDraw {
         self.snap_anchor = self.snap_anchor.map(|anchor| shift.point(anchor));
     }
 
-    // The part of `rect`, where the text draws from its top left corner,
-    // in which its glyphs and their shadows draw.
-    pub(crate) fn glyph_reach(&self, rect: Rect) -> Rect {
-        let spread = InkSpread::of_text(&self.text_style, self.text.span_styles(), &self.layout);
-        glyph_part(rect, &self.layout, self.scale, spread)
+    // Updates every field from `spec` in place, leaving shared `Arc`s and
+    // unchanged `LayerPaint` untouched instead of replacing the whole struct.
+    pub(crate) fn assign_from(&mut self, spec: &TextSpec<'_>) {
+        self.rect = spec.rect;
+        self.snap_anchor = spec.snap_anchor;
+        self.ink = spec.ink;
+        self.color = spec.color;
+        self.scale = spec.scale;
+        self.clip = spec.clip;
+        if !Arc::ptr_eq(&self.text, spec.text) {
+            self.text = Arc::clone(spec.text);
+        }
+        if !Arc::ptr_eq(&self.text_style, spec.text_style) {
+            self.text_style = Arc::clone(spec.text_style);
+        }
+        if self.layer_paint != *spec.layer_paint {
+            self.layer_paint = spec.layer_paint.clone();
+        }
     }
 
     pub(crate) fn translated(&self, dx: f32, dy: f32) -> Self {
@@ -394,6 +435,9 @@ pub(crate) struct RasterScene {
     pub shapes: Vec<DrawShape>,
     pub images: Vec<ImageDraw>,
     pub texts: Vec<TextDraw>,
+    // Parallel to `texts`: the lines and glyphs of each text draw, kept beside
+    // it so `TextDraw` stays below 128 B and shifts never touch the layout.
+    pub text_layouts: Vec<cranpose_text::TextLayout>,
     pub shadows: Vec<ShadowDraw>,
     /// Every item in the order it was pushed, which is the order it draws in.
     pub order: Vec<RenderItem>,
@@ -434,6 +478,7 @@ impl RasterScene {
             shapes: Vec::new(),
             images: Vec::new(),
             texts: Vec::new(),
+            text_layouts: Vec::new(),
             shadows: Vec::new(),
             order: Vec::new(),
             subtrees: Vec::new(),
@@ -453,6 +498,7 @@ impl RasterScene {
         self.shapes.clear();
         self.images.clear();
         self.texts.clear();
+        self.text_layouts.clear();
         self.shadows.clear();
         self.order.clear();
         self.subtrees.clear();
@@ -511,7 +557,10 @@ impl RasterScene {
         match item {
             RenderItem::Shape(index) => ItemRef::Shape(&self.shapes[index]),
             RenderItem::Image(index) => ItemRef::Image(&self.images[index]),
-            RenderItem::Text(index) => ItemRef::Text(&self.texts[index]),
+            RenderItem::Text(index) => ItemRef::Text(TextRef::Stored(
+                &self.texts[index],
+                &self.text_layouts[index],
+            )),
             RenderItem::Shadow(index) => ItemRef::Shadow(&self.shadows[index]),
         }
     }
@@ -618,6 +667,11 @@ impl RasterScene {
         );
         self.texts.extend_from_slice(
             old.texts
+                .get(run(from.texts, stop.texts))
+                .unwrap_or_default(),
+        );
+        self.text_layouts.extend_from_slice(
+            old.text_layouts
                 .get(run(from.texts, stop.texts))
                 .unwrap_or_default(),
         );
@@ -804,8 +858,31 @@ impl RasterScene {
         });
     }
 
-    pub(crate) fn push_text(&mut self, draw: TextDraw) {
-        self.push_item(draw);
+    pub(crate) fn push_text(&mut self, mut spec: TextSpec<'_>) {
+        if let Some(anchor) = self.snap_anchor {
+            spec.snap_anchor = Some(anchor);
+        }
+        if let Some(mut rewrite) = self.rewrite.take() {
+            match rewrite.place_text(self, &spec) {
+                TextPlacement::Unchanged => {}
+                TextPlacement::Replaced(slot) => {
+                    self.texts[slot].assign_from(&spec);
+                    if self.text_layouts[slot] != *spec.layout {
+                        self.text_layouts[slot] = spec.layout.clone();
+                    }
+                }
+                TextPlacement::Spill => rewrite.spill_text(&spec),
+            }
+            self.rewrite = Some(rewrite);
+            return;
+        }
+        self.push_text_new(&spec);
+    }
+
+    pub(crate) fn push_text_new(&mut self, spec: &TextSpec<'_>) {
+        self.order.push(RenderItem::Text(self.texts.len()));
+        self.texts.push(spec.to_draw());
+        self.text_layouts.push(spec.layout.clone());
     }
 }
 

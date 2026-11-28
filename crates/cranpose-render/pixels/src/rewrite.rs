@@ -10,13 +10,20 @@
 use std::ops::Range;
 
 use crate::{
-    damage::{self, ItemReach, add_changed_pair, add_changed_runs},
+    damage::{self, ItemReach, PairChange, add_changed_pair, add_changed_runs},
     draw::{ClipBounds, RenderItem},
     pipeline::UpdatedReach,
-    scene::{ItemCounts, PassedDown, RasterScene, SubtreeItems},
-    scene_item::SceneItem,
+    scene::{ItemCounts, PassedDown, RasterScene, SubtreeItems, TextSpec},
+    scene_item::{ItemRef, SceneItem, TextRef},
     shift::Shift,
 };
+
+// Outcome of placing a pushed text draw against an existing rewrite slot.
+pub(crate) enum TextPlacement {
+    Unchanged,
+    Replaced(usize),
+    Spill,
+}
 
 // Where in a scene's lists a subtree's next item, record and passed-down
 // entry go.
@@ -234,6 +241,46 @@ impl Rewrite {
         self.spill.push_item(item);
     }
 
+    // Matches `spec` against the rewrite slot's old text draw and layout,
+    // recording damage when they differ.
+    pub(crate) fn place_text(
+        &mut self,
+        scene: &mut RasterScene,
+        spec: &TextSpec<'_>,
+    ) -> TextPlacement {
+        if self.spilled_at.is_none() {
+            let at = self.next.items.order;
+            let slot = self.next.items.texts;
+            if at < self.stop.items.order && scene.order[at] == RenderItem::Text(slot) {
+                let reach = reach_at(&mut self.reach, self.held, at);
+                let change = add_changed_pair(
+                    ItemRef::Text(TextRef::Stored(
+                        &scene.texts[slot],
+                        &scene.text_layouts[slot],
+                    )),
+                    ItemRef::Text(TextRef::Spec(spec)),
+                    reach,
+                    &self.window,
+                    &mut self.areas,
+                );
+                self.next.items.order += 1;
+                self.next.items.texts += 1;
+                return match change {
+                    PairChange::Same => TextPlacement::Unchanged,
+                    PairChange::Different => TextPlacement::Replaced(slot),
+                };
+            }
+            self.start_spill();
+        }
+        TextPlacement::Spill
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn spill_text(&mut self, spec: &TextSpec<'_>) {
+        self.spill.push_text_new(spec);
+    }
+
     // Puts `record` in place of the old record where the subtree opens its
     // next one, while the old subtree has one there; else into the spill.
     // Returns where the record would lie, were the spill in place.
@@ -417,6 +464,9 @@ fn splice_items(
     scene
         .texts
         .splice(to.texts..old_stop.texts, from.texts.drain(..));
+    scene
+        .text_layouts
+        .splice(to.texts..old_stop.texts, from.text_layouts.drain(..));
     scene
         .shadows
         .splice(to.shadows..old_stop.shadows, from.shadows.drain(..));

@@ -21,7 +21,7 @@ use cranpose_ui_graphics::{
 
 use crate::{
     draw::TextRaster,
-    scene::{ItemCounts, PassedDown, RasterScene, Subtree, TextDraw},
+    scene::{ItemCounts, PassedDown, RasterScene, Subtree, TextSpec},
     style::{
         apply_layer_geometry_to_brush, apply_layer_to_brush, apply_layer_to_color,
         compose_color_filters,
@@ -223,10 +223,11 @@ fn push_text_style_draws(
     let layer_paint = LayerPaint::of(node_layer);
     let glyph_color = text_color.srgb_8bit();
     // The glyphs draw without the shadow and with the brush in the layer's
-    // geometry; a style with neither is shared as it is.
+    // geometry; a style with neither is borrowed directly without cloning.
+    let custom_text_style;
     let transformed_text_style =
         if text_style.span_style.shadow.is_none() && text_style.span_style.brush.is_none() {
-            Arc::clone(text_style)
+            text_style
         } else {
             let mut style = TextStyle::clone(text_style);
             style.span_style.shadow = None;
@@ -235,42 +236,43 @@ fn push_text_style_draws(
                 .brush
                 .clone()
                 .map(|brush| apply_layer_geometry_to_brush(brush, node_layer));
-            Arc::new(style)
+            custom_text_style = Arc::new(style);
+            &custom_text_style
         };
 
+    let scale = layer_uniform_scale(node_layer);
     if let Some(shadow) = text_style.span_style.shadow {
         let shadow_rect = text_rect.translate(shadow.offset.x, shadow.offset.y);
-        let mut shadow_text_style = TextStyle::clone(&transformed_text_style);
+        let mut shadow_text_style = TextStyle::clone(transformed_text_style);
         shadow_text_style.span_style.shadow = Some(cranpose_ui::text::Shadow {
             color: apply_layer_to_color(shadow.color, node_layer),
             offset: Point::new(0.0, 0.0),
             blur_radius: shadow.blur_radius,
         });
-        scene.push_text(TextDraw {
+        let shadow_text_style = Arc::new(shadow_text_style);
+        scene.push_text(TextSpec {
             rect: apply_layer_to_rect(shadow_rect, rect, node_layer),
             snap_anchor: None,
-            text: Arc::clone(text),
-            layout: layout.clone(),
+            text,
+            layout,
             color: Color::TRANSPARENT,
-            layer_paint: LayerPaint::NONE,
-            text_style: Arc::new(shadow_text_style),
-            font_size: node.font_size,
-            scale: layer_uniform_scale(node_layer),
+            layer_paint: &LayerPaint::NONE,
+            text_style: &shadow_text_style,
+            scale,
             ink: GlyphInk::Hidden,
             clip: text_clip,
         });
     }
 
-    scene.push_text(TextDraw {
+    scene.push_text(TextSpec {
         rect: transformed_text_rect,
         snap_anchor: None,
-        text: Arc::clone(text),
-        layout: layout.clone(),
+        text,
+        layout,
         color: glyph_color,
-        layer_paint,
+        layer_paint: &layer_paint,
         text_style: transformed_text_style,
-        font_size: node.font_size,
-        scale: layer_uniform_scale(node_layer),
+        scale,
         ink: GlyphInk::Painted,
         clip: text_clip,
     });

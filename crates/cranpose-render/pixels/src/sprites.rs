@@ -439,7 +439,7 @@ fn put_brush(sprite: &mut [f32; SPRITE_FLOATS], brush: &Brush, rect: Rect) -> Op
 enum Canonical {
     Shape(DrawShape),
     Image(ImageDraw),
-    Text(TextDraw),
+    Text(TextDraw, cranpose_text::TextLayout),
     Shadow(ShadowDraw),
 }
 
@@ -477,7 +477,10 @@ impl Canonical {
         let canonical = match item {
             RenderItem::Shape(index) => Self::Shape(scene.shapes[index].translated(dx, dy)),
             RenderItem::Image(index) => Self::Image(scene.images[index].translated(dx, dy)),
-            RenderItem::Text(index) => Self::Text(scene.texts[index].translated(dx, dy)),
+            RenderItem::Text(index) => Self::Text(
+                scene.texts[index].translated(dx, dy),
+                scene.text_layouts[index].clone(),
+            ),
             RenderItem::Shadow(index) => Self::Shadow(scene.shadows[index].translated(dx, dy)),
         };
         Some((canonical, shift, clip))
@@ -490,8 +493,8 @@ impl Canonical {
         // an image's `Debug` forms name every field, positions included; an
         // image's pixels are named by the bitmap's id instead of printed.
         let _ = match self {
-            Self::Text(draw) => {
-                hash_text(&mut hasher.0, draw);
+            Self::Text(draw, layout) => {
+                hash_text(&mut hasher.0, draw, layout);
                 Ok(())
             }
             Self::Shadow(draw) => {
@@ -527,7 +530,7 @@ impl Canonical {
     ) -> Option<(Rect, Vec<u8>)> {
         let mut scene = RasterScene::new();
         let item = match self {
-            Self::Text(draw) => return rasterize_text(&draw, text),
+            Self::Text(draw, layout) => return rasterize_text(&draw, &layout, text),
             Self::Shape(draw) => {
                 scene.shapes.push(draw);
                 RenderItem::Shape(0)
@@ -576,8 +579,13 @@ impl Canonical {
 }
 
 /// Text drawn as the rasterizer draws it, into its own premultiplied image.
-fn rasterize_text(draw: &TextDraw, text: &TextRaster) -> Option<(Rect, Vec<u8>)> {
-    let (text, rect) = crate::draw::rasterize_text(draw, text)?;
+fn rasterize_text(
+    draw: &TextDraw,
+    layout: &cranpose_text::TextLayout,
+    text: &TextRaster,
+) -> Option<(Rect, Vec<u8>)> {
+    let (text, rect) =
+        crate::draw::rasterize_text(crate::scene_item::TextRef::Stored(draw, layout), text)?;
     let mut pixels = text.pixels;
     // `(c * a + 127) / 255` for each channel, in 16-bit lanes with no
     // division and no branch, so that a vector unit takes several pixels at
@@ -598,17 +606,15 @@ fn rasterize_text(draw: &TextDraw, text: &TextRaster) -> Option<(Rect, Vec<u8>)>
 // renderers' text caches key on them. Formatting the draw for its `Debug`
 // form took about half of a watch frame's instructions. Every field is named,
 // so a new one does not build until it is hashed here too.
-fn hash_text(hasher: &mut FxHasher, draw: &TextDraw) {
+fn hash_text(hasher: &mut FxHasher, draw: &TextDraw, layout: &cranpose_text::TextLayout) {
     let TextDraw {
         rect,
         snap_anchor,
         text,
-        layout,
         ink,
         color,
         layer_paint,
         text_style,
-        font_size,
         scale,
         clip,
     } = draw;
@@ -623,7 +629,7 @@ fn hash_text(hasher: &mut FxHasher, draw: &TextDraw) {
     hash_color(hasher, *color);
     layer_paint.hash(hasher);
     hasher.write_u64(text_style.render_hash());
-    hash_floats(hasher, &[*font_size, *scale]);
+    hash_floats(hasher, &[*scale]);
     hash_clip(hasher, *clip);
 }
 

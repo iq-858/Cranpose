@@ -9,11 +9,7 @@ use cranpose_ui::{Brush, text::TextMotion};
 use cranpose_ui_graphics::{Color, Size};
 
 use super::*;
-use crate::{
-    scene::{ImageDraw, TextDraw},
-    style::point_in_resolved_rounded_rect,
-    text_draws::text_draw,
-};
+use crate::{scene::ImageDraw, style::point_in_resolved_rounded_rect, text_draws::text_draw};
 
 #[test]
 fn alpha_masks_render_exactly_as_rgba_images() {
@@ -128,18 +124,21 @@ fn render_single_text_frame(
     x: f32,
 ) -> (u32, u32, Vec<u8>) {
     let mut raster_scene = RasterScene::new();
-    raster_scene.push_text(text_draw(
-        Rect {
-            x,
-            y: 16.0,
-            width: 320.0,
-            height: 90.0,
-        },
-        "MMMMMMMM",
-        style,
-        64.0,
-        color,
-    ));
+    crate::text_draws::push_text_draw(
+        &mut raster_scene,
+        text_draw(
+            Rect {
+                x,
+                y: 16.0,
+                width: 320.0,
+                height: 90.0,
+            },
+            "MMMMMMMM",
+            style,
+            64.0,
+            color,
+        ),
+    );
 
     let width = 360;
     let height = 140;
@@ -244,18 +243,21 @@ fn unsupported_blend_mode_falls_back_without_abort() {
 #[test]
 fn multiline_text_renders_second_line_pixels() {
     let mut raster_scene = RasterScene::new();
-    raster_scene.push_text(text_draw(
-        Rect {
-            x: 8.0,
-            y: 8.0,
-            width: 180.0,
-            height: 80.0,
-        },
-        "Dynamic\nModifiers",
-        cranpose_ui::TextStyle::default(),
-        14.0,
-        Color::WHITE,
-    ));
+    crate::text_draws::push_text_draw(
+        &mut raster_scene,
+        text_draw(
+            Rect {
+                x: 8.0,
+                y: 8.0,
+                width: 180.0,
+                height: 80.0,
+            },
+            "Dynamic\nModifiers",
+            cranpose_ui::TextStyle::default(),
+            14.0,
+            Color::WHITE,
+        ),
+    );
 
     let width = 220;
     let height = 100;
@@ -320,26 +322,25 @@ fn draw_scene_renders_graph_backed_scene_without_flat_primitives() {
 #[test]
 fn text_clip_bounds_prevent_drawing_outside_scroll_window() {
     let mut raster_scene = RasterScene::new();
-    raster_scene.push_text(TextDraw {
-        clip: Some(Rect {
-            x: 0.0,
-            y: 0.0,
-            width: 220.0,
-            height: 20.0,
-        }),
-        ..text_draw(
-            Rect {
-                x: 8.0,
-                y: 40.0,
-                width: 180.0,
-                height: 24.0,
-            },
-            "Clipped Text",
-            cranpose_ui::TextStyle::default(),
-            14.0,
-            Color::WHITE,
-        )
+    let (mut draw, layout) = text_draw(
+        Rect {
+            x: 8.0,
+            y: 40.0,
+            width: 180.0,
+            height: 24.0,
+        },
+        "Clipped Text",
+        cranpose_ui::TextStyle::default(),
+        14.0,
+        Color::WHITE,
+    );
+    draw.clip = Some(Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 220.0,
+        height: 20.0,
     });
+    crate::text_draws::push_text_draw(&mut raster_scene, (draw, layout));
 
     let width = 220;
     let height = 100;

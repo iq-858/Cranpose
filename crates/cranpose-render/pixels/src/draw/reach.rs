@@ -8,8 +8,8 @@ use super::{
     paints_opaque, place_shape, placed_shadow, snap_delta_for_anchor, text_raster_rect,
 };
 use crate::{
-    scene::{RasterScene, TextDraw},
-    scene_item::ItemRef,
+    scene::RasterScene,
+    scene_item::{ItemRef, TextRef},
     style::point_in_resolved_rounded_rect,
 };
 
@@ -112,12 +112,12 @@ impl ItemRef<'_> {
 }
 
 /// The pixels of `window` that the rasterized `draw` can reach.
-pub(super) fn text_bounds(draw: &TextDraw, window: ClipBounds) -> Option<ClipBounds> {
+pub(super) fn text_bounds(draw: TextRef<'_>, window: ClipBounds) -> Option<ClipBounds> {
     let lines = draw.glyph_reach(text_raster_rect(draw)?);
     let reach = Rect {
         width: whole::ceil(lines.width).max(1.0),
         height: whole::ceil(lines.height).max(1.0),
         ..lines
     };
-    clip_rect_to_window(reach, draw.clip, window)
+    clip_rect_to_window(reach, draw.clip(), window)
 }

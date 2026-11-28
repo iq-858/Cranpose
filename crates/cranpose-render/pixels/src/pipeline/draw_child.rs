@@ -20,7 +20,7 @@ use super::{
     },
     push_text_style_draws,
 };
-use crate::scene::{ImageDraw, RasterScene, TextDraw};
+use crate::scene::{ImageDraw, RasterScene, TextSpec};
 
 pub(super) fn render_draw_child(
     scene: &mut RasterScene,
@@ -191,17 +191,16 @@ pub(crate) fn push_draw_primitive(
         }
 
         fn push_text(&mut self, params: TextDrawParams) {
-            self.scene.push_text(TextDraw {
+            self.scene.push_text(TextSpec {
                 rect: params.rect,
                 snap_anchor: None,
-                text: std::sync::Arc::clone(params.text.render_string()),
-                layout: params.layout,
+                text: params.text.render_string(),
+                layout: &params.layout,
                 ink: GlyphInk::Painted,
                 color: params.color,
                 // The draw scope painted the text's color and brush.
-                layer_paint: LayerPaint::NONE,
-                text_style: params.text_style,
-                font_size: params.font_size,
+                layer_paint: &LayerPaint::NONE,
+                text_style: &params.text_style,
                 scale: params.scale,
                 clip: params.clip,
             });

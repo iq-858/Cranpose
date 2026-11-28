@@ -296,7 +296,8 @@ pub(crate) fn draw_raster_window<P: Pixel>(
 /// Rasterizes into the glyph cache the glyphs of the text of `scene` that
 /// reaches `window`, so that drawing the window takes them from the cache.
 pub(crate) fn prepare_raster_window(scene: &RasterScene, window: ClipBounds, text: &TextRaster) {
-    for draw in &scene.texts {
+    for (draw, layout) in scene.texts.iter().zip(&scene.text_layouts) {
+        let draw = crate::scene_item::TextRef::Stored(draw, layout);
         if is_static_text(draw)
             && let Some(raster_rect) = text_raster_rect(draw)
             && text_bounds(draw, window).is_some()
@@ -328,7 +329,8 @@ pub(crate) fn draw_item<P: Pixel>(
         RenderItem::Image(index) => draw_image(target, &scene.images[index], diagnostics),
         RenderItem::Shadow(index) => draw_shadow(target, &scene.shadows[index], diagnostics),
         RenderItem::Text(index) => {
-            let draw = &scene.texts[index];
+            let draw =
+                crate::scene_item::TextRef::Stored(&scene.texts[index], &scene.text_layouts[index]);
             if text_bounds(draw, target.window()).is_some() {
                 draw_text(target, draw, diagnostics, text);
             }

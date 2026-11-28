@@ -204,7 +204,7 @@ fn holds_only_content(
 fn follows_snap_and_clip(item: ItemRef<'_>, anchor: Point, clip: Option<Rect>) -> bool {
     let (held_anchor, held_clip) = match item {
         ItemRef::Shape(draw) => (draw.snap_anchor, draw.clip),
-        ItemRef::Text(draw) => (draw.snap_anchor, draw.clip),
+        ItemRef::Text(draw) => (draw.snap_anchor(), draw.clip()),
         ItemRef::Image(draw) if draw.transform.is_none() => (draw.snap_anchor, draw.clip),
         ItemRef::Image(_) | ItemRef::Shadow(_) => return false,
     };

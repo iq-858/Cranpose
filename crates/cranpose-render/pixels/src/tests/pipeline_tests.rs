@@ -526,7 +526,7 @@ fn push_text_style_draws_applies_baseline_shift() {
     push_text_style_draws_for_test(&mut scene, rect, "Shifted", &style, None);
 
     assert_eq!(scene.texts.len(), 1);
-    let layout = &scene.texts[0].layout;
+    let layout = &scene.text_layouts[0];
     let run = layout.glyph_runs(0).next().expect("a run of glyphs");
     assert!(
         run.baseline() < layout.line_baseline(0),
