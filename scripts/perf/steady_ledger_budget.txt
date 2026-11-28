@@ -46,11 +46,14 @@
 # The ticker's copied spread holds both modes of the scene store's shape
 # chunk compaction (`keep_live_runs`), whose copies differ by 2,920 B from
 # run to run of one binary for a reason not yet known (#2247).
+# The copied rows of wall-t20, gauntlet-t16, gauntlet-t12 and layers come
+# from the ledger A/B of in-place graphics-layer updates (#2247) on main
+# 2873d655d, one run; spreads as before.
 # row             metric                    budget     spread   (3 runs)
 wall-t20         malloc                       2.02       0.00
 wall-t20         realloc                      0.13       0.00
 wall-t20         live                         0.00       0.00
-wall-t20         copied                       5476          0
+wall-t20         copied                       5284          0
 wall-t20         realloc_bytes                  68          0
 wall-t20-start   malloc                       9.73       0.01
 wall-t20-start   realloc                      0.03       0.00
@@ -72,12 +75,12 @@ patchwork-t17    realloc_bytes               10248       6256
 gauntlet-t16     malloc                    1436.80       0.55
 gauntlet-t16     realloc                     23.53       0.02
 gauntlet-t16     live                         2.77       0.67
-gauntlet-t16     copied                     514336        374
+gauntlet-t16     copied                     500689        374
 gauntlet-t16     realloc_bytes               53282          3
 gauntlet-t12     malloc                     602.25       1.65
 gauntlet-t12     realloc                     10.17       0.05
 gauntlet-t12     live                        78.05       3.95
-gauntlet-t12     copied                     233521        253
+gauntlet-t12     copied                     226998        253
 gauntlet-t12     realloc_bytes               22343          5
 feed             malloc                     351.10       0.00
 feed             realloc                      2.17       0.00
@@ -97,7 +100,7 @@ particles        realloc_bytes                   2          0
 layers           malloc                       0.05       0.00
 layers           realloc                      0.27       0.00
 layers           live                         0.00       0.00
-layers           copied                     125057        216
+layers           copied                      73666        216
 layers           realloc_bytes                1223          0
 grid             malloc                       5.05       0.00
 grid             realloc                      0.30       0.00
