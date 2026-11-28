@@ -178,7 +178,7 @@ pub(crate) struct TextSpec<'a> {
     pub layout: &'a cranpose_text::TextLayout,
     pub ink: cranpose_render_common::text_raster::GlyphInk,
     pub color: Color,
-    pub layer_paint: &'a LayerPaint,
+    pub layer_paint: LayerPaint,
     pub text_style: &'a Arc<TextStyle>,
     pub scale: f32,
     pub clip: Option<Rect>,
@@ -231,13 +231,14 @@ impl TextDraw {
         self.snap_anchor = self.snap_anchor.map(|anchor| shift.point(anchor));
     }
 
-    // Updates every field from `spec` in place, leaving shared `Arc`s and
-    // unchanged `LayerPaint` untouched instead of replacing the whole struct.
+    // Updates every field from `spec` in place, leaving shared `Arc`s untouched
+    // instead of replacing the whole struct.
     pub(crate) fn assign_from(&mut self, spec: &TextSpec<'_>) {
         self.rect = spec.rect;
         self.snap_anchor = spec.snap_anchor;
         self.ink = spec.ink;
         self.color = spec.color;
+        self.layer_paint.clone_from(&spec.layer_paint);
         self.scale = spec.scale;
         self.clip = spec.clip;
         if !Arc::ptr_eq(&self.text, spec.text) {
@@ -245,9 +246,6 @@ impl TextDraw {
         }
         if !Arc::ptr_eq(&self.text_style, spec.text_style) {
             self.text_style = Arc::clone(spec.text_style);
-        }
-        if self.layer_paint != *spec.layer_paint {
-            self.layer_paint = spec.layer_paint.clone();
         }
     }
 
@@ -557,10 +555,9 @@ impl RasterScene {
         match item {
             RenderItem::Shape(index) => ItemRef::Shape(&self.shapes[index]),
             RenderItem::Image(index) => ItemRef::Image(&self.images[index]),
-            RenderItem::Text(index) => ItemRef::Text(TextRef::Stored(
-                &self.texts[index],
-                &self.text_layouts[index],
-            )),
+            RenderItem::Text(index) => {
+                ItemRef::Text(TextRef::new(&self.texts[index], &self.text_layouts[index]))
+            }
             RenderItem::Shadow(index) => ItemRef::Shadow(&self.shadows[index]),
         }
     }

@@ -25,10 +25,13 @@ mod text;
 
 use image::{blit_image_between_pixels, draw_image, image_rect};
 use reach::text_bounds;
+pub(crate) use reach::text_spec_bounds;
 use row_runs::{INK_REACH, LineRows, NO_RUN, RoundedFill, RowRuns, arc_row_runs, stroke_row_runs};
 use shape_rows::{Coverage, ShapeRows};
 pub(crate) use text::rasterize_text;
-use text::{draw_text, is_static_text, rasterize_text_part, text_raster_rect};
+use text::{
+    draw_text, is_static_text, rasterize_text_part, text_raster_rect, text_spec_raster_rect,
+};
 
 /// Glyph masks a renderer keeps between frames.
 const GLYPH_MASKS: usize = 256;
@@ -297,7 +300,7 @@ pub(crate) fn draw_raster_window<P: Pixel>(
 /// reaches `window`, so that drawing the window takes them from the cache.
 pub(crate) fn prepare_raster_window(scene: &RasterScene, window: ClipBounds, text: &TextRaster) {
     for (draw, layout) in scene.texts.iter().zip(&scene.text_layouts) {
-        let draw = crate::scene_item::TextRef::Stored(draw, layout);
+        let draw = crate::scene_item::TextRef::new(draw, layout);
         if is_static_text(draw)
             && let Some(raster_rect) = text_raster_rect(draw)
             && text_bounds(draw, window).is_some()
@@ -330,7 +333,7 @@ pub(crate) fn draw_item<P: Pixel>(
         RenderItem::Shadow(index) => draw_shadow(target, &scene.shadows[index], diagnostics),
         RenderItem::Text(index) => {
             let draw =
-                crate::scene_item::TextRef::Stored(&scene.texts[index], &scene.text_layouts[index]);
+                crate::scene_item::TextRef::new(&scene.texts[index], &scene.text_layouts[index]);
             if text_bounds(draw, target.window()).is_some() {
                 draw_text(target, draw, diagnostics, text);
             }

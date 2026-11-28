@@ -199,7 +199,7 @@ pub(crate) fn push_draw_primitive(
                 ink: GlyphInk::Painted,
                 color: params.color,
                 // The draw scope painted the text's color and brush.
-                layer_paint: &LayerPaint::NONE,
+                layer_paint: LayerPaint::NONE,
                 text_style: &params.text_style,
                 scale: params.scale,
                 clip: params.clip,

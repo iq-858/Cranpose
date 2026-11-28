@@ -3,9 +3,11 @@ use std::sync::Arc;
 use cranpose_ui_graphics::{ArcGeometry, Brush, CornerRadii, Rect, TAU};
 
 use crate::{
-    draw::{ClipBounds, RenderItem, ShapeCoverage, clip_rect_to_window, place_shape},
+    draw::{
+        ClipBounds, RenderItem, ShapeCoverage, clip_rect_to_window, place_shape, text_spec_bounds,
+    },
     frame::shift_item,
-    scene::{DrawShape, ImageDraw, Outline, RasterScene, ShadowDraw},
+    scene::{DrawShape, ImageDraw, Outline, RasterScene, ShadowDraw, TextSpec},
     scene_item::{ItemRef, TextRef},
     shift::Shift,
 };
@@ -194,17 +196,32 @@ fn add_swept_arc_areas(
 }
 
 fn same_text(old: TextRef<'_>, new: TextRef<'_>) -> bool {
-    old.rect() == new.rect()
-        && old.snap_anchor() == new.snap_anchor()
-        && (Arc::ptr_eq(old.text(), new.text()) || **old.text() == **new.text())
-        && *old.layout() == *new.layout()
-        && old.ink() == new.ink()
-        && (Arc::ptr_eq(old.text_style(), new.text_style())
-            || **old.text_style() == **new.text_style())
-        && old.color() == new.color()
-        && *old.layer_paint() == *new.layer_paint()
-        && old.scale() == new.scale()
-        && old.clip() == new.clip()
+    let (old, old_layout) = (old.draw, old.layout);
+    let (new, new_layout) = (new.draw, new.layout);
+    old.rect == new.rect
+        && old.snap_anchor == new.snap_anchor
+        && (Arc::ptr_eq(&old.text, &new.text) || *old.text == *new.text)
+        && *old_layout == *new_layout
+        && old.ink == new.ink
+        && (Arc::ptr_eq(&old.text_style, &new.text_style) || *old.text_style == *new.text_style)
+        && old.color == new.color
+        && old.layer_paint == new.layer_paint
+        && f32::eq(&old.scale, &new.scale)
+        && old.clip == new.clip
+}
+
+fn same_text_spec(old: TextRef<'_>, new: &TextSpec<'_>) -> bool {
+    let (old, old_layout) = (old.draw, old.layout);
+    old.rect == new.rect
+        && old.snap_anchor == new.snap_anchor
+        && (Arc::ptr_eq(&old.text, new.text) || *old.text == **new.text)
+        && *old_layout == *new.layout
+        && old.ink == new.ink
+        && (Arc::ptr_eq(&old.text_style, new.text_style) || *old.text_style == **new.text_style)
+        && old.color == new.color
+        && old.layer_paint == new.layer_paint
+        && f32::eq(&old.scale, &new.scale)
+        && old.clip == new.clip
 }
 
 fn same_image(old: &ImageDraw, new: &ImageDraw) -> bool {
@@ -339,6 +356,37 @@ pub(crate) fn add_changed_pair(
         Narrowing::Not | Narrowing::Swept => new.bounds(window),
     };
     if !narrowed && let Some(area) = new_bounds {
+        add_area(areas, area);
+    }
+    if let ItemReach::Replaced(held) = reach {
+        *held = new_bounds;
+    }
+    PairChange::Different
+}
+
+// `add_changed_pair` specialized for a rewritten text slot against a borrowed
+// `TextSpec`, avoiding `ItemRef` and shape-narrowing dispatch.
+pub(crate) fn add_changed_text(
+    old: TextRef<'_>,
+    new: &TextSpec<'_>,
+    reach: ItemReach<'_>,
+    window: &ClipBounds,
+    areas: &mut Vec<ClipBounds>,
+) -> PairChange {
+    if same_text_spec(old, new) {
+        return PairChange::Same;
+    }
+    let window = *window;
+    let old_bounds = match &reach {
+        ItemReach::Unknown => ItemRef::Text(old).bounds(window),
+        ItemReach::Kept(held) => *held,
+        ItemReach::Replaced(held) => **held,
+    };
+    if let Some(area) = old_bounds {
+        add_area(areas, area);
+    }
+    let new_bounds = text_spec_bounds(new, window);
+    if let Some(area) = new_bounds {
         add_area(areas, area);
     }
     if let ItemReach::Replaced(held) = reach {

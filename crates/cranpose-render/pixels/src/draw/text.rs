@@ -10,7 +10,7 @@ use super::{
     Target, TextRaster, blit_image_between_pixels, clip_rect_to_bounds, on_pixel_grid,
     snap_delta_for_anchor,
 };
-use crate::{pixel::Pixel, scene_item::TextRef};
+use crate::{pixel::Pixel, scene::TextSpec, scene_item::TextRef};
 
 pub(super) fn draw_text<P: Pixel>(
     target: &mut Target<'_, P>,
@@ -113,7 +113,7 @@ fn raster_request(draw: TextRef<'_>, part: Rect, raster_rect: Rect) -> TextRaste
     )
     .with_origin(Point::new(raster_rect.x, raster_rect.y))
     .with_ink(draw.ink())
-    .with_layer_paint(draw.layer_paint())
+    .with_layer_paint(&draw.draw.layer_paint)
 }
 
 /// `draw` rasterized into an image of its own, straight alpha, and the
@@ -165,6 +165,26 @@ pub(super) fn text_raster_rect(draw: TextRef<'_>) -> Option<Rect> {
     let snap_delta = draw.snap_anchor().map_or_default(snap_delta_for_anchor);
     Some(on_pixel_grid(
         draw.rect().translate(snap_delta.x, snap_delta.y),
+    ))
+}
+
+#[inline]
+pub(super) fn text_spec_raster_rect(spec: &TextSpec<'_>) -> Option<Rect> {
+    if spec.scale.max(0.0) == 0.0 {
+        return None;
+    }
+    if spec
+        .text_style
+        .paragraph_style
+        .text_motion
+        .unwrap_or(TextMotion::Static)
+        != TextMotion::Static
+    {
+        return Some(spec.rect);
+    }
+    let snap_delta = spec.snap_anchor.map_or_default(snap_delta_for_anchor);
+    Some(on_pixel_grid(
+        spec.rect.translate(snap_delta.x, snap_delta.y),
     ))
 }
 

@@ -6,10 +6,11 @@ use cranpose_ui_graphics::{Rect, whole};
 use super::{
     ClipBounds, PlacedShape, RenderItem, ShapeCoverage, clip_rect_to_window, image_rect,
     paints_opaque, place_shape, placed_shadow, snap_delta_for_anchor, text_raster_rect,
+    text_spec_raster_rect,
 };
 use crate::{
-    scene::RasterScene,
-    scene_item::{ItemRef, TextRef},
+    scene::{RasterScene, TextSpec},
+    scene_item::{ItemRef, TextRef, text_glyph_reach},
     style::point_in_resolved_rounded_rect,
 };
 
@@ -120,4 +121,20 @@ pub(super) fn text_bounds(draw: TextRef<'_>, window: ClipBounds) -> Option<ClipB
         ..lines
     };
     clip_rect_to_window(reach, draw.clip(), window)
+}
+
+pub(crate) fn text_spec_bounds(spec: &TextSpec<'_>, window: ClipBounds) -> Option<ClipBounds> {
+    let lines = text_glyph_reach(
+        text_spec_raster_rect(spec)?,
+        spec.layout,
+        spec.text_style,
+        spec.text,
+        spec.scale,
+    );
+    let reach = Rect {
+        width: whole::ceil(lines.width).max(1.0),
+        height: whole::ceil(lines.height).max(1.0),
+        ..lines
+    };
+    clip_rect_to_window(reach, spec.clip, window)
 }

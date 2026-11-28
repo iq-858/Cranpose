@@ -17,7 +17,7 @@ use crate::style_shared::apply_paint_to_color;
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerPaint {
     alpha: f32,
-    color_filter: Option<Box<ColorFilter>>,
+    color_filter: Option<ColorFilter>,
 }
 
 impl LayerPaint {
@@ -31,7 +31,7 @@ impl LayerPaint {
     pub fn of(layer: &GraphicsLayer) -> Self {
         Self {
             alpha: layer.alpha,
-            color_filter: layer.color_filter.clone().map(Box::new),
+            color_filter: layer.color_filter.clone(),
         }
     }
 
@@ -45,7 +45,7 @@ impl LayerPaint {
     // is.
     pub(crate) fn color(&self, color: Color) -> Color {
         if self.paints() {
-            apply_paint_to_color(color, self.alpha, self.color_filter.as_deref())
+            apply_paint_to_color(color, self.alpha, self.color_filter.as_ref())
         } else {
             color
         }
@@ -66,7 +66,7 @@ impl Hash for LayerPaint {
         state.write_u32(self.alpha.to_bits());
         state.write_u64(
             self.color_filter
-                .as_deref()
+                .as_ref()
                 .map_or(0, RenderHash::render_hash),
         );
     }

@@ -60,7 +60,7 @@ pub(crate) fn push_text_draw(
         layout: &layout,
         ink: draw.ink,
         color: draw.color,
-        layer_paint: &draw.layer_paint,
+        layer_paint: draw.layer_paint,
         text_style: &draw.text_style,
         scale: draw.scale,
         clip: draw.clip,

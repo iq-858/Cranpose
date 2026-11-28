@@ -585,7 +585,7 @@ fn rasterize_text(
     text: &TextRaster,
 ) -> Option<(Rect, Vec<u8>)> {
     let (text, rect) =
-        crate::draw::rasterize_text(crate::scene_item::TextRef::Stored(draw, layout), text)?;
+        crate::draw::rasterize_text(crate::scene_item::TextRef::new(draw, layout), text)?;
     let mut pixels = text.pixels;
     // `(c * a + 127) / 255` for each channel, in 16-bit lanes with no
     // division and no branch, so that a vector unit takes several pixels at

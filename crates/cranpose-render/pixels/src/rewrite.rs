@@ -10,11 +10,11 @@
 use std::ops::Range;
 
 use crate::{
-    damage::{self, ItemReach, PairChange, add_changed_pair, add_changed_runs},
+    damage::{self, ItemReach, PairChange, add_changed_pair, add_changed_runs, add_changed_text},
     draw::{ClipBounds, RenderItem},
     pipeline::UpdatedReach,
     scene::{ItemCounts, PassedDown, RasterScene, SubtreeItems, TextSpec},
-    scene_item::{ItemRef, SceneItem, TextRef},
+    scene_item::{SceneItem, TextRef},
     shift::Shift,
 };
 
@@ -253,12 +253,9 @@ impl Rewrite {
             let slot = self.next.items.texts;
             if at < self.stop.items.order && scene.order[at] == RenderItem::Text(slot) {
                 let reach = reach_at(&mut self.reach, self.held, at);
-                let change = add_changed_pair(
-                    ItemRef::Text(TextRef::Stored(
-                        &scene.texts[slot],
-                        &scene.text_layouts[slot],
-                    )),
-                    ItemRef::Text(TextRef::Spec(spec)),
+                let change = add_changed_text(
+                    TextRef::new(&scene.texts[slot], &scene.text_layouts[slot]),
+                    spec,
                     reach,
                     &self.window,
                     &mut self.areas,
