@@ -3012,6 +3012,7 @@ pub(crate) use draw_space::{ArenaPlacement, DrawSpace};
 mod image_textures;
 use image_textures::ImageTextures;
 mod text_glyph_cache;
+mod text_item_cache;
 mod text_resources;
 pub(crate) use image_draws::{
     ImageBatch, ImageDrawCmd, ImageSlot, Vertex, place_image_draws, resolve_image_geometry,
@@ -3070,12 +3071,11 @@ use text_glyph_cache::{
 };
 
 #[cfg(test)]
-#[path = "tests/render_text_bounds_tests.rs"]
-mod text_bounds_tests;
-
-#[cfg(test)]
 #[path = "tests/render_retained_glyph_tests.rs"]
 mod retained_glyph_tests;
+#[cfg(test)]
+#[path = "tests/render_text_bounds_tests.rs"]
+mod text_bounds_tests;
 
 #[cfg(test)]
 #[path = "tests/frame_clear_tests.rs"]
