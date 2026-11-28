@@ -75,12 +75,12 @@ patchwork-t17    realloc_bytes               10248       6256
 gauntlet-t16     malloc                    1436.80       0.55
 gauntlet-t16     realloc                     23.53       0.02
 gauntlet-t16     live                         2.77       0.67
-gauntlet-t16     copied                     500689        374
+gauntlet-t16     copied                     499893        374
 gauntlet-t16     realloc_bytes               53282          3
 gauntlet-t12     malloc                     602.25       1.65
 gauntlet-t12     realloc                     10.17       0.05
 gauntlet-t12     live                        78.05       3.95
-gauntlet-t12     copied                     226998        253
+gauntlet-t12     copied                     226881        253
 gauntlet-t12     realloc_bytes               22343          5
 feed             malloc                     351.10       0.00
 feed             realloc                      2.17       0.00
@@ -100,7 +100,7 @@ particles        realloc_bytes                   2          0
 layers           malloc                       0.05       0.00
 layers           realloc                      0.27       0.00
 layers           live                         0.00       0.00
-layers           copied                      73666        216
+layers           copied                      73922        216
 layers           realloc_bytes                1223          0
 grid             malloc                       5.05       0.00
 grid             realloc                      0.30       0.00
