@@ -21,3 +21,19 @@ host; no second measurement was run once the answer was clear.
 
 Device matrix: this evidence is Windows host only. Slowest shipped device
 numbers belong to the nightly lane and are not claimed here.
+
+## End-to-end file save
+
+A standalone app was built with `desktop`, `renderer-wgpu` and `hot-reload`.
+`cranpose-hot --app <binary> --file src/main.rs` started it and watched the
+source. Changing one literal on disk produced:
+
+```text
+LABEL=BridgeOK
+event Modify(Any) ... src\main.rs
+sending 5 literals
+LABEL=BridgeWorks
+```
+
+The second label came from a recomposition in the already running process.
+No `cargo build` ran between the two lines.

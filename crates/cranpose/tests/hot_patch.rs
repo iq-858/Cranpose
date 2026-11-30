@@ -7,6 +7,7 @@ use cranpose::{
 use cranpose_testing::run_test_composition;
 
 static CAPTURED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn capture(text: &str) {
     CAPTURED.lock().expect("capture lock").push(text.to_owned());
@@ -42,6 +43,7 @@ fn StateText(count: MutableState<i32>) {
 
 #[test]
 fn a_patch_changes_the_next_frame_without_a_rebuild() {
+    let _guard = TEST_LOCK.lock().expect("test lock");
     run_test_composition(|rule| {
         rule.set_content(PatchedOnce).expect("initial composition");
         assert!(captured().iter().any(|text| text == "HelloOne"));
@@ -49,6 +51,7 @@ fn a_patch_changes_the_next_frame_without_a_rebuild() {
         let key = key_for("HelloOne");
         let started = Instant::now();
         apply_patch(key, "PatchedOne").expect("known key");
+        rule.pump_until_idle().expect("drain the patch dispatcher");
         rule.recomposition().expect("recompose after patch");
         let elapsed = started.elapsed();
 
@@ -63,6 +66,7 @@ fn a_patch_changes_the_next_frame_without_a_rebuild() {
 
 #[test]
 fn a_patch_keeps_remembered_state() {
+    let _guard = TEST_LOCK.lock().expect("test lock");
     run_test_composition(|rule| {
         let count = rule.with_app_context(|| mutableStateOf(5));
         rule.set_content(move || StateText(count))
@@ -72,6 +76,7 @@ fn a_patch_keeps_remembered_state() {
 
         let key = key_for("Value Two");
         apply_patch(key, "Changed Two").expect("known key");
+        rule.pump_until_idle().expect("drain the patch dispatcher");
         rule.recomposition().expect("recompose after patch");
 
         assert!(
@@ -89,16 +94,19 @@ fn a_patch_keeps_remembered_state() {
 
 #[test]
 fn an_unknown_key_is_rejected_and_a_cleared_patch_restores_the_literal() {
+    let _guard = TEST_LOCK.lock().expect("test lock");
     run_test_composition(|rule| {
         rule.set_content(PatchedAgain).expect("initial composition");
         assert!(apply_patch("missing:1:1", "x").is_err());
 
         let key = key_for("HelloThree");
         apply_patch(key, "PatchedThree").expect("known key");
+        rule.pump_until_idle().expect("drain the patch dispatcher");
         rule.recomposition().expect("recompose after patch");
         assert!(captured().iter().any(|text| text == "PatchedThree"));
 
         clear_patch(key).expect("known key");
+        rule.pump_until_idle().expect("drain the patch dispatcher");
         rule.recomposition().expect("recompose after clear");
         assert!(captured().iter().any(|text| text == "HelloThree"));
     });

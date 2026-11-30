@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use proc_macro2::Span;
 use quote::ToTokens;
 use syn::{Expr, ExprLit, File, Lit, visit::Visit};
@@ -47,7 +47,7 @@ fn span_position(span: Span) -> LineColumn {
     let start = span.start();
     LineColumn {
         line: start.line,
-        column: start.column,
+        column: start.column + 1,
     }
 }
 
@@ -111,18 +111,18 @@ fn main() -> std::io::Result<()> {
     let (stream, _) = listener.accept()?;
     let stream = Arc::new(Mutex::new(Some(stream)));
 
-    let path = PathBuf::from(&file);
+    let path = fs::canonicalize(PathBuf::from(&file))?;
     let target = path.clone();
     let connected = Arc::clone(&stream);
+    #[cfg(windows)]
+    let source_name = file.replace('/', "\\");
+    #[cfg(not(windows))]
     let source_name = file.clone();
     let mut watcher: RecommendedWatcher =
         notify::recommended_watcher(move |event: notify::Result<Event>| {
             let Ok(event) = event else {
                 return;
             };
-            if !matches!(event.kind, EventKind::Modify(_) | EventKind::Create(_)) {
-                return;
-            }
             if !event.paths.iter().any(|path| path == &target) {
                 return;
             }

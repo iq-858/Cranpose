@@ -9,15 +9,18 @@
 //! types or signatures still needs a rebuild. The IntelliJ runner keeps using
 //! its own function-body patcher for that.
 
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    hash::{Hash, Hasher},
     io::{BufRead, BufReader},
     net::TcpStream,
-    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use cranpose_core::runtime::UiDispatcher;
 use cranpose_core::{
-    Key, MutableState, collections::map::HashMap, composer_context, try_mutableStateOf,
+    MutableState, collections::map::HashMap as FastHashMap, composer_context, mutableStateOf,
 };
 
 /// The environment variable naming the patch host's loopback `address:port`.
@@ -95,12 +98,12 @@ struct Entry {
     source: &'static str,
 }
 
-type EntryMap = HashMap<&'static str, Entry>;
-type SubscriberMap = HashMap<&'static str, Vec<MutableState<String>>>;
+type EntryMap = FastHashMap<&'static str, Entry>;
 
-static ENTRIES: LazyLock<Mutex<EntryMap>> = LazyLock::new(|| Mutex::new(HashMap::default()));
-static SUBSCRIBERS: LazyLock<Mutex<SubscriberMap>> =
-    LazyLock::new(|| Mutex::new(HashMap::default()));
+static ENTRIES: LazyLock<Mutex<EntryMap>> = LazyLock::new(|| Mutex::new(EntryMap::default()));
+static REVISION: LazyLock<Mutex<Option<MutableState<u64>>>> = LazyLock::new(|| Mutex::new(None));
+#[cfg(not(target_arch = "wasm32"))]
+static UI_DISPATCHER: LazyLock<Mutex<Option<UiDispatcher>>> = LazyLock::new(|| Mutex::new(None));
 
 fn entries() -> MutexGuard<'static, EntryMap> {
     ENTRIES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -135,8 +138,9 @@ pub fn registered() -> Vec<LiteralInfo> {
 /// Reads a literal through the live registry.
 ///
 /// Returns `default` until a host patches the key. During composition the read
-/// subscribes the current scope, so a patch recomposes it on the next frame.
-/// Outside composition the current text is returned without a subscription.
+/// subscribes the current scope through a shared revision, so a patch
+/// recomposes it on the next frame. Outside composition the current text is
+/// returned without a subscription.
 pub fn literal<T: HotLiteral>(key: &'static str, default: T, source: &'static str) -> T {
     let initial = default.to_patch_text();
     let text = {
@@ -151,23 +155,20 @@ pub fn literal<T: HotLiteral>(key: &'static str, default: T, source: &'static st
             .text
             .clone()
     };
-    let state = composer_context::try_with_composer(|composer| {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hasher);
-        let slot = Key(hasher.finish());
-        let held = composer.remember_at(slot, || {
-            try_mutableStateOf(text.clone()).expect("a composition has a runtime")
-        });
-        held.with(|state| *state)
-    });
-    if let Some(state) = state {
-        let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(PoisonError::into_inner);
-        let list = subscribers.entry(key).or_default();
-        if !list.contains(&state) {
-            list.push(state);
+    if composer_context::try_with_composer(|_| ()).is_some() {
+        let revision = {
+            let mut held = REVISION.lock().unwrap_or_else(PoisonError::into_inner);
+            if held.is_none_or(|state| !state.is_alive()) {
+                *held = Some(mutableStateOf(0));
+            }
+            held.expect("a revision was just installed")
+        };
+        revision.get();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(handle) = cranpose_core::runtime::current_runtime_handle() {
+            *UI_DISPATCHER.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(handle.dispatcher());
         }
-        let current = state.get();
-        return T::from_patch_text(&current).unwrap_or(default);
     }
     T::from_patch_text(&text).unwrap_or(default)
 }
@@ -193,16 +194,25 @@ pub fn apply_patch(key: &str, text: &str) -> Result<(), PatchError> {
             .ok_or_else(|| PatchError::UnknownKey(key.to_owned()))?;
         text.clone_into(&mut entry.text);
     }
-    let states = {
-        let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(list) = subscribers.get_mut(key) else {
-            return Ok(());
-        };
-        list.retain(MutableState::is_alive);
-        list.clone()
+    let revision = {
+        let held = REVISION.lock().unwrap_or_else(PoisonError::into_inner);
+        *held
     };
-    for state in states {
-        state.set(text.to_owned());
+    if let Some(revision) = revision {
+        #[cfg(target_arch = "wasm32")]
+        bump_revision(revision);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if revision.is_alive() {
+                bump_revision(revision);
+            } else if let Some(dispatcher) = UI_DISPATCHER
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+            {
+                dispatcher.post(bump_revision_on_ui);
+            }
+        }
     }
     Ok(())
 }
@@ -220,6 +230,7 @@ pub fn clear_patch(key: &str) -> Result<(), PatchError> {
 ///
 /// Each line is `key<TAB>text`. The reader runs on its own thread until the
 /// connection closes. Without the variable this does nothing.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn connect_from_env() {
     let Ok(address) = std::env::var(ADDRESS_VARIABLE) else {
         return;
@@ -235,11 +246,31 @@ pub fn connect_from_env() {
     }
 }
 
+fn bump_revision(revision: MutableState<u64>) {
+    let next = revision.get_non_reactive().wrapping_add(1);
+    revision.set(next);
+}
+
+fn bump_revision_on_ui() {
+    let revision = {
+        let held = REVISION.lock().unwrap_or_else(PoisonError::into_inner);
+        *held
+    };
+    if let Some(revision) = revision
+        && revision.is_alive()
+    {
+        bump_revision(revision);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_patches(stream: TcpStream) {
     for line in BufReader::new(stream).lines().map_while(Result::ok) {
         let Some((key, text)) = line.split_once('\t') else {
             continue;
         };
-        let _ = apply_patch(key, text);
+        if let Err(error) = apply_patch(key, text) {
+            log::debug!("skipped patch for {key}: {error}");
+        }
     }
 }
