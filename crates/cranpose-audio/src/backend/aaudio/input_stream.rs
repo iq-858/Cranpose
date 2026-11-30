@@ -15,7 +15,10 @@ use cranpose_services::AudioError;
 
 use super::{
     library::{Library, monotonic_nanos},
-    stream::{Callback, Direction, Leaked, Running, Stream, data_callback},
+    stream::{
+        Direction, FORMAT_PCM_FLOAT, FORMAT_PCM_I16, InputCallback, Leaked, RawSamples, Running,
+        SHARING_MODE_EXCLUSIVE, SHARING_MODE_SHARED, Stream, input_data_callback,
+    },
 };
 use crate::backend::{
     atomic_duration::AtomicDuration,
@@ -23,8 +26,16 @@ use crate::backend::{
     microphone::{InputFormat, InputPreset, Recorder, captured_at},
 };
 
+const INPUT_PRESET_GENERIC: i32 = 1;
 const INPUT_PRESET_VOICE_RECOGNITION: i32 = 6;
 const INPUT_PRESET_VOICE_COMMUNICATION: i32 = 7;
+const INPUT_PRESET_VOICE_PERFORMANCE: i32 = 10;
+// Most Android low-latency capture HALs run natively at 48 kHz; requesting it avoids AudioFlinger
+// resampling when supported.
+const PREFERRED_SAMPLE_RATE: i32 = 48_000;
+// Pre-allocated conversion buffer for PCM_I16 callbacks so the real-time audio thread never
+// allocates.
+const SCRATCH_SAMPLES: usize = 8_192;
 // A voice is one channel. The device mixes several microphones down to it.
 const CHANNELS: i32 = 1;
 // The oldest age of a buffer that a capture time can have
@@ -64,10 +75,12 @@ struct DataContext {
     library: &'static Library,
     recorder: Box<dyn Recorder>,
     timing: Arc<Timing>,
+    scratch: Vec<f32>,
 }
 
-// An open 32-bit float input stream that runs a recorder. Dropping it closes the stream, then
-// drops the recorder on the dropping thread: the stream is declared first, so it drops first.
+// An open input stream (16-bit PCM or 32-bit float) that runs a recorder. Dropping it closes the
+// stream, then drops the recorder on the dropping thread: the stream is declared first, so it
+// drops first.
 pub(super) struct InputStream {
     stream: Stream,
     _data: Leaked<DataContext>,
@@ -94,23 +107,89 @@ impl InputStream {
             library,
             recorder,
             timing,
+            scratch: vec![0.0; SCRATCH_SAMPLES],
         });
-        let preset = match preset {
+        let primary_preset = match preset {
             InputPreset::VoiceRecognition => INPUT_PRESET_VOICE_RECOGNITION,
             InputPreset::VoiceCommunication => INPUT_PRESET_VOICE_COMMUNICATION,
+            InputPreset::VoicePerformance => INPUT_PRESET_VOICE_PERFORMANCE,
+            InputPreset::Generic => INPUT_PRESET_GENERIC,
         };
-        // SAFETY: `data` is the `DataContext` that `record` reads, and it lives until the stream
-        // closes: `InputStream` declares it after the stream.
-        let stream = unsafe {
-            Stream::open(
-                library,
-                Direction::Input { preset },
-                CHANNELS,
-                data_callback::<DataContext>,
-                data.as_ptr(),
-                connected,
-            )
-        }?;
+        let fallback_preset = if primary_preset == INPUT_PRESET_VOICE_PERFORMANCE {
+            INPUT_PRESET_VOICE_RECOGNITION
+        } else {
+            primary_preset
+        };
+        // Prefer PCM_I16 + EXCLUSIVE + 48 kHz to hit hardware MMAP / FastCapture on Android HALs
+        // that reject float or shared input, falling back cleanly to the universal float+shared
+        // configuration when needed.
+        let attempts = [
+            Direction::Input {
+                preset: primary_preset,
+                format: FORMAT_PCM_I16,
+                sharing: SHARING_MODE_EXCLUSIVE,
+                sample_rate: Some(PREFERRED_SAMPLE_RATE),
+            },
+            Direction::Input {
+                preset: fallback_preset,
+                format: FORMAT_PCM_I16,
+                sharing: SHARING_MODE_EXCLUSIVE,
+                sample_rate: Some(PREFERRED_SAMPLE_RATE),
+            },
+            Direction::Input {
+                preset: fallback_preset,
+                format: FORMAT_PCM_I16,
+                sharing: SHARING_MODE_EXCLUSIVE,
+                sample_rate: None,
+            },
+            Direction::Input {
+                preset: fallback_preset,
+                format: FORMAT_PCM_FLOAT,
+                sharing: SHARING_MODE_SHARED,
+                sample_rate: None,
+            },
+        ];
+        let mut last_error = None;
+        let mut opened = None;
+        for (index, direction) in attempts.into_iter().enumerate() {
+            if index == 1 && primary_preset == fallback_preset {
+                continue;
+            }
+            // SAFETY: `data` is the `DataContext` that `input_data_callback` reads, and it lives
+            // until the stream closes: `InputStream` declares it after the stream.
+            match unsafe {
+                Stream::open(
+                    library,
+                    direction,
+                    CHANNELS,
+                    input_data_callback::<DataContext>,
+                    data.as_ptr(),
+                    Arc::clone(&connected),
+                )
+            } {
+                Ok(stream) => {
+                    opened = Some(stream);
+                    break;
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                }
+            }
+        }
+        let stream = match opened {
+            Some(stream) => stream,
+            None => {
+                return Err(last_error.unwrap_or_else(|| {
+                    AudioError::Backend("failed to open the AAudio input stream".into())
+                }));
+            }
+        };
+        let burst = stream.frames_per_burst();
+        let capacity = stream.buffer_capacity_in_frames();
+        if burst > 0 && capacity > 0 {
+            let target = burst.saturating_mul(2).min(capacity);
+            let _ = stream.set_buffer_size_in_frames(target);
+        }
         Ok(Self {
             stream,
             _data: data,
@@ -133,37 +212,63 @@ impl InputStream {
     }
 }
 
-impl Callback for DataContext {
+impl InputCallback for DataContext {
     fn library(&self) -> &'static Library {
         self.library
     }
 
-    fn run(
+    fn run_input(
         &mut self,
         stream: &Running,
-        audio: &mut [f32],
+        audio: RawSamples<'_>,
         sample_rate: i32,
         channels: usize,
     ) -> bool {
+        let total_samples = match audio {
+            RawSamples::I16(samples) => samples.len(),
+            RawSamples::F32(samples) => samples.len(),
+        };
         // The stream's number of this buffer's first frame, in AAudio's count of frames read: the
         // count of the timestamp's position.
-        let first = (stream.frames_read() - (audio.len() / channels) as i64).max(0);
-        // A platform whose timestamp counts from another start gives an age of seconds, which says
-        // nothing: such a buffer has no capture time. A Quest 3 does so for the call preset.
-        let age = self
-            .timing
-            .frame_zero()
-            .and_then(|zero| zero.age(first, monotonic_nanos(), sample_rate))
-            .filter(|age| *age < MAX_AGE);
-        if let Some(age) = age {
-            self.timing.age.store(age);
-        }
+        let first = (stream.frames_read() - (total_samples / channels) as i64).max(0);
+        let now = monotonic_nanos();
         let format = InputFormat {
             sample_rate: sample_rate as f32,
             channels,
         };
-        self.recorder
-            .record(audio, format, age.and_then(captured_at));
+        let deliver =
+            |recorder: &mut dyn Recorder, timing: &Timing, chunk_first: i64, samples: &[f32]| {
+                // A platform whose timestamp counts from another start gives an age of seconds, which
+                // says nothing: such a buffer has no capture time.
+                let age = timing
+                    .frame_zero()
+                    .and_then(|zero| zero.age(chunk_first, now, sample_rate))
+                    .filter(|age| *age < MAX_AGE);
+                if let Some(age) = age {
+                    timing.age.store(age);
+                }
+                recorder.record(samples, format, age.and_then(captured_at));
+            };
+        match audio {
+            RawSamples::F32(samples) => deliver(&mut *self.recorder, &self.timing, first, samples),
+            RawSamples::I16(samples) => {
+                let max_frames = (self.scratch.len() / channels).max(1);
+                let chunk_samples = max_frames * channels;
+                let mut offset_frames = 0i64;
+                for chunk in samples.chunks(chunk_samples) {
+                    for (dst, &src) in self.scratch[..chunk.len()].iter_mut().zip(chunk) {
+                        *dst = f32::from(src) * (1.0 / 32768.0);
+                    }
+                    deliver(
+                        &mut *self.recorder,
+                        &self.timing,
+                        first + offset_frames,
+                        &self.scratch[..chunk.len()],
+                    );
+                    offset_frames += (chunk.len() / channels) as i64;
+                }
+            }
+        }
         true
     }
 }
